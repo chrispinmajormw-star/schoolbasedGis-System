@@ -260,6 +260,19 @@ The tools follow the standard vector analysis operations (measurement, retrieval
 
 **Ask the map:** a question is turned into one of the tools with its settings (by keyword rules, or by Claude when an API key is configured), then the same tool runs on the database; the settings used are shown so they can be checked and changed. If a needed layer is missing the system says which layer and where to upload it, rather than estimating.
 
+### 10.8 Weight sensitivity analysis (Analysis → Sensitivity)
+
+The checklist weights (section 5) and the road-distance coefficient in the RPS (0.5, section 7) are expert choices, so the stability of the results is tested before they are used.
+
+- **Monte Carlo test.** In each of *R* = 200 runs, every checklist weight *wᵢ* (separately for each facility type) and the road coefficient are multiplied by an independent random factor drawn uniformly from [1 − δ, 1 + δ], with δ = 10%, 20% or 30%. SPI, class, RPS and the priority order (as in the worklist: RPS first, then low SPI in flood zones) are recalculated for every assessed facility. A fixed random seed makes each test repeatable.
+- **Indicators reported:**
+  - *top-N retention*: the share of the baseline top *N* facilities (N = 10, 20 or 50) that are still in the top *N* (mean, minimum and 5th percentile over the runs);
+  - *class change*: the share of facilities whose preparedness class differs from the baseline (mean over the runs);
+  - *rank correlation*: Spearman's ρ between baseline and perturbed priority scores for facilities in flood zones;
+  - for each baseline top-*N* facility, the share of runs in which it stays in the top *N* (≥ 95% = a robust priority).
+- **One-at-a-time test.** Each weight, and the road coefficient, is raised and lowered by δ on its own. The resulting top-*N* retention, number of class changes and mean absolute SPI change rank the weights by influence, showing which ones most need agreement with stakeholders.
+- **Interpretation.** Mean top-*N* retention ≥ 80% is reported as robust, 60–80% as moderately sensitive and below 60% as sensitive. Class cut-offs (60 and 80) are not varied. The test should be run on the case-study data and reported for δ = 10%, 20% and 30%.
+
 ## 11. Validation plan
 
 1. **Internal consistency:** Cronbach's alpha on the 10 core items, for all facilities and per type with enough cases (`analysis/spi_analysis.py`).

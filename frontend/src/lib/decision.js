@@ -219,6 +219,138 @@ export function compareStrategies(features, checklists, answersById, budget, fil
   return Object.keys(STRATEGIES).map((key) => ({ key, ...STRATEGIES[key], ...planResult(order(pool, key, budget), maxP) }));
 }
 
+// ---------- weight sensitivity ----------
+// Seeded random numbers so a run can be repeated exactly (mulberry32)
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Ranks (1 = largest), ties get the average rank
+function ranks(values) {
+  const idx = values.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
+  const r = new Array(values.length);
+  for (let i = 0; i < idx.length;) {
+    let j = i;
+    while (j + 1 < idx.length && idx[j + 1][0] === idx[i][0]) j += 1;
+    for (let k = i; k <= j; k++) r[idx[k][1]] = (i + j) / 2 + 1;
+    i = j + 1;
+  }
+  return r;
+}
+function spearman(a, b) {
+  const n = a.length;
+  if (n < 3) return null;
+  const ra = ranks(a); const rb = ranks(b);
+  const ma = (n + 1) / 2;
+  let num = 0; let da = 0; let db = 0;
+  for (let i = 0; i < n; i++) { num += (ra[i] - ma) * (rb[i] - ma); da += (ra[i] - ma) ** 2; db += (rb[i] - ma) ** 2; }
+  return da && db ? num / Math.sqrt(da * db) : null;
+}
+
+export const ROAD_COEF = 0.5; // accessibility factor in the RPS: A = 1 + 0.5 x min(road distance, 10 km) / 10 km
+
+/**
+ * Sensitivity of SPI classes and the priority list to the weights.
+ * Monte Carlo: every checklist weight (per facility type) and the RPS road coefficient are multiplied by a random
+ * factor in [1 - pct, 1 + pct]; SPI, class, RPS and the worklist order are recalculated; repeated `runs` times.
+ * One at a time: each weight (and the road coefficient) is raised and lowered by pct on its own.
+ * The priority order is the worklist's: RPS first, then low SPI in flood zones.
+ */
+export function sensitivity(features, checklists, answersById, { pct = 0.2, runs = 200, topN = 20, seed = 1 } = {}) {
+  const maxP = maxPeopleByType(features);
+  const facs = [];
+  (features || []).forEach(({ properties: p }) => {
+    const list = checklists?.[p.facility_type]; const a = answersById?.[p.id];
+    if (p.spi === null || !list?.length || !a) return;
+    facs.push({ p, type: p.facility_type, s: list.map((w) => score(w, a[w.indicator])) });
+  });
+  if (facs.length < 2) return null;
+  const types = Object.keys(checklists || {});
+  const baseW = Object.fromEntries(types.map((t) => [t, checklists[t].map((w) => w.weight)]));
+
+  const evaluate = (W, roadCoef) => facs.map((f) => {
+    const w = W[f.type]; let num = 0; let den = 0;
+    for (let i = 0; i < w.length; i++) { num += w[i] * f.s[i]; den += w[i]; }
+    const spi = den ? (100 * num) / den : 0;
+    const p = f.p; const max = maxP[p.facility_type];
+    const people = max ? p.people_served / max : 0;
+    const road = 1 + (roadCoef * Math.min(p.dist_to_road_m || 0, 10000)) / 10000;
+    const rps = (100 * (p.flood_level / 3) * (1 - spi / 100) * people * road) / 1.5;
+    return { spi, cls: classify(Math.round(spi * 10) / 10), urgency: rps * 10 + (p.flood_level ? (100 - spi) / 100 : 0), rps };
+  });
+  const topOf = (res) => {
+    const order = res.map((r, i) => i).sort((x, y) => res[y].urgency - res[x].urgency || x - y);
+    return order.slice(0, Math.min(topN, order.length));
+  };
+
+  const base = evaluate(baseW, ROAD_COEF);
+  const baseTop = topOf(base); const baseTopSet = new Set(baseTop);
+  const n = facs.length; const N = baseTop.length;
+  const flooded = facs.map((f, i) => (f.p.flood_level > 0 ? i : -1)).filter((i) => i >= 0);
+  const compare = (res) => {
+    const top = topOf(res);
+    const kept = top.filter((i) => baseTopSet.has(i)).length / N;
+    const changed = res.filter((r, i) => r.cls !== base[i].cls).length;
+    const rho = flooded.length >= 3 ? spearman(flooded.map((i) => base[i].urgency), flooded.map((i) => res[i].urgency)) : null;
+    return { top, kept, changed, rho };
+  };
+
+  // Monte Carlo
+  const rand = rng(seed);
+  const inTop = new Array(n).fill(0); const sameClass = new Array(n).fill(0);
+  const kept = []; const changed = []; const rhos = [];
+  for (let r = 0; r < runs; r++) {
+    const W = Object.fromEntries(types.map((t) => [t, baseW[t].map((w) => w * (1 + (2 * rand() - 1) * pct))]));
+    const res = evaluate(W, ROAD_COEF * (1 + (2 * rand() - 1) * pct));
+    const c = compare(res);
+    c.top.forEach((i) => { inTop[i] += 1; });
+    res.forEach((x, i) => { if (x.cls === base[i].cls) sameClass[i] += 1; });
+    kept.push(c.kept); changed.push(c.changed / n); if (c.rho !== null) rhos.push(c.rho);
+  }
+  const mean = (v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : null);
+  const pctile = (v, q) => { if (!v.length) return null; const s = [...v].sort((x, y) => x - y); return s[Math.floor(q * (s.length - 1))]; };
+
+  // One at a time
+  const indicators = new Map();
+  types.forEach((t) => checklists[t].forEach((w, i) => {
+    const e = indicators.get(w.indicator) || { indicator: w.indicator, label: w.label, at: [] };
+    e.at.push([t, i]); indicators.set(w.indicator, e);
+  }));
+  const oneAtATime = [...indicators.values()].map((e) => {
+    const effect = (factor) => {
+      const W = Object.fromEntries(types.map((t) => [t, [...baseW[t]]]));
+      e.at.forEach(([t, i]) => { W[t][i] *= factor; });
+      const res = evaluate(W, ROAD_COEF);
+      const c = compare(res);
+      const dSpi = mean(res.map((x, i) => Math.abs(x.spi - base[i].spi)));
+      return { kept: c.kept, changed: c.changed, dSpi };
+    };
+    return { indicator: e.indicator, label: e.label, up: effect(1 + pct), down: effect(1 - pct) };
+  });
+  const roadEffect = (factor) => { const c = compare(evaluate(baseW, ROAD_COEF * factor)); return { kept: c.kept, changed: c.changed, dSpi: 0 }; };
+  oneAtATime.push({ indicator: 'road_coef', label: 'Road distance factor in the RPS', up: roadEffect(1 + pct), down: roadEffect(1 - pct) });
+  oneAtATime.sort((a, b) => (Math.min(a.up.kept, a.down.kept) - Math.min(b.up.kept, b.down.kept))
+    || (Math.max(b.up.changed, b.down.changed) - Math.max(a.up.changed, a.down.changed)));
+
+  return {
+    n, N, runs, pct, seed, floodedN: flooded.length,
+    kept: { mean: mean(kept), min: Math.min(...kept), p5: pctile(kept, 0.05) },
+    classChange: { mean: mean(changed), max: Math.max(...changed) },
+    rho: rhos.length ? { mean: mean(rhos), min: Math.min(...rhos) } : null,
+    top: baseTop.map((i, k) => ({ rank: k + 1, p: facs[i].p, spi: base[i].spi, rps: base[i].rps, cls: base[i].cls, freqTop: inTop[i] / runs, classStable: sameClass[i] / runs })),
+    alwaysTop: baseTop.filter((i) => inTop[i] / runs >= 0.95).length,
+    unstableClass: sameClass.filter((x) => x / runs < 0.5).length,
+    oneAtATime,
+  };
+}
+
 // ---------- gap heatmap ----------
 /** rows: district -> { n, lacking: { indicator: count } } over assessed facilities. */
 export function gapMatrix(features, checklists, answersById, { type = 'all' } = {}) {

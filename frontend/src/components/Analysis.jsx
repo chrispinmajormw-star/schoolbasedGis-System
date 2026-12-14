@@ -7,6 +7,7 @@ import { FACILITY_TYPES, TYPE_KEYS, typeOf } from '../lib/facilityTypes.js';
 import { gapMatrix, giStar, hotspotClass, HOTSPOT_STYLE, latLon, fmtNum, downloadCsv } from '../lib/decision.js';
 import { PageHeader, Seg, ClassPill, Empty } from './ui.jsx';
 import GisTools from './GisTools.jsx';
+import Sensitivity from './Sensitivity.jsx';
 
 const MALAWI_CENTER = [-13.3, 34.3];
 
@@ -231,13 +232,14 @@ export default function Analysis({ facilities, checklists, answers, districtArea
     <div className="scroll-thin h-full overflow-y-auto p-4 sm:p-6">
       <PageHeader title="Analysis" subtitle="GIS tools (measure, select, classify, overlay, buffer, Thiessen, nearest) and patterns across districts. Ask a question in plain words or use a tool." />
       <div className="scroll-thin mb-4 overflow-x-auto">
-        <Seg value={tab} onChange={setTab} className="w-max" options={[['gis', 'GIS tools'], ['districts', 'Districts'], ['gaps', 'Gap heatmap'], ['hotspots', 'Hotspots']]} />
+        <Seg value={tab} onChange={setTab} className="w-max" options={[['gis', 'GIS tools'], ['districts', 'Districts'], ['gaps', 'Gap heatmap'], ['hotspots', 'Hotspots'], ['sensitivity', 'Sensitivity']]} />
       </div>
       {tab === 'gis' ? <GisTools />
         : !facilities ? <div className="h-96 animate-pulse rounded-2xl bg-gray-100" />
         : tab === 'districts' ? <Districts facilities={facilities} districtAreas={districtAreas} history={history} />
           : tab === 'gaps' ? (answers && checklists ? <GapHeatmap facilities={facilities} checklists={checklists} answers={answers} /> : <div className="h-96 animate-pulse rounded-2xl bg-gray-100" />)
-            : <Hotspots facilities={facilities} onPick={onPick} />}
+            : tab === 'sensitivity' ? (answers && checklists ? <Sensitivity facilities={facilities} checklists={checklists} answers={answers} onPick={onPick} /> : <div className="h-96 animate-pulse rounded-2xl bg-gray-100" />)
+              : <Hotspots facilities={facilities} onPick={onPick} />}
       {tab !== 'gis' && <p className="mt-4 flex items-center gap-1.5 text-[11px] text-gray-400"><MapIcon size={12} />Upload district and TA boundaries under Admin → Data import → Boundaries to shade real district shapes.</p>}
     </div>
   );
