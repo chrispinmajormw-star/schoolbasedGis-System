@@ -1,6 +1,6 @@
 import {
   Map, LayoutDashboard, Building2, Users, FileDown, BookOpen, LogOut, LogIn, ChevronsLeft, ChevronsRight, ShieldCheck, Menu, X, UserPlus, Clock, Settings, LifeBuoy,
-  Target, Waves, ChartNoAxesCombined, History, ListChecks, FileText, DatabaseZap,
+  Target, Waves, ChartNoAxesCombined, History, ListChecks, FileText, DatabaseZap, MessageSquareHeart, ClipboardCheck,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../lib/auth.jsx';
@@ -90,6 +90,7 @@ export default function Sidebar({
             <NavItem icon={Users} label="User accounts" active={view === 'admin-users'} onClick={() => go('admin-users')} collapsed={collapsed}
               badge={pendingCount ? pendingCount : undefined} />
             <NavItem icon={DatabaseZap} label="Data import" active={view === 'admin-data'} onClick={() => go('admin-data')} collapsed={collapsed} />
+            <NavItem icon={ClipboardCheck} label="Evaluation" active={view === 'admin-evaluation'} onClick={() => go('admin-evaluation')} collapsed={collapsed} />
           </nav>
         </>
       )}
@@ -100,6 +101,7 @@ export default function Sidebar({
         <NavItem icon={BookOpen} label="How SPI works" active={view === 'about'} onClick={() => go('about')} collapsed={collapsed} />
         <NavItem icon={Settings} label="Settings" active={view === 'settings'} onClick={() => go('settings')} collapsed={collapsed} />
         <NavItem icon={LifeBuoy} label="Help center" active={view === 'help'} onClick={() => go('help')} collapsed={collapsed} />
+        <NavItem icon={MessageSquareHeart} label="Give feedback" active={view === 'feedback'} onClick={() => go('feedback')} collapsed={collapsed} />
       </nav>
 
       <div className="mt-auto shrink-0 pt-6">

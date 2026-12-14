@@ -65,6 +65,11 @@ export const api = {
   importRoads: (body) => request('/import/roads', { method: 'POST', body }),
   deleteRoads: () => request('/import/roads', { method: 'DELETE' }),
   recalcDistances: () => request('/import/distances', { method: 'POST' }),
+  // evaluation with users
+  submitFeedback: (data) => request('/feedback', { method: 'POST', body: data }),
+  feedback: (from, to) => request(`/feedback?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}`),
+  evaluation: (from, to, admins) => request(`/evaluation?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(admins ? { admins: '1' } : {}) })}`),
+  logUsage: (event) => request('/usage', { method: 'POST', body: { event } }),
   // GIS analysis tools
   gisLayers: () => request('/gis/layers'),
   gisRun: (tool, params) => request('/gis/run', { method: 'POST', body: { tool, params } }),

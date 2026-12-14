@@ -4,6 +4,7 @@ import cors from 'cors';
 import pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
 import { registerGis } from './gis.js';
+import { registerEvaluation } from './evaluation.js';
 
 // SafeCom API - Safe Community: Mapping Community Safety & Resilience
 
@@ -1076,6 +1077,9 @@ app.delete('/api/users/:id', ...adminOnly, handle(async (req, res) => {
 // ---------- startup ----------
 // ---------- GIS spatial analysis tools (see gis.js) ----------
 registerGis(app, { pool, handle, fail, adminOnly, clip });
+
+// ---------- evaluation with users (see evaluation.js) ----------
+registerEvaluation(app, { pool, handle, fail, adminOnly, optionalUser, clip });
 
 async function ensurePhotoBucket() {
   if (!supabase) return;

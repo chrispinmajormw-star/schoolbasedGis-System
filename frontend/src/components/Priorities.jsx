@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth.jsx';
 import { useFeedback } from '../lib/feedback.jsx';
 import { FACILITY_TYPES, TYPE_KEYS, typeOf } from '../lib/facilityTypes.js';
 import { worklist, planBudget, compareStrategies, STRATEGIES, costStatus, costSourceSummary, COST_MAX_AGE_YEARS, fmtMwk, fmtNum, downloadCsv } from '../lib/decision.js';
+import { logUsage } from '../lib/evaluation.js';
 import { ClassPill, FloodPill, PageHeader, Seg, Stat, Empty, Field } from './ui.jsx';
 
 export function Filters({ facilities, value, onChange, flood = true }) {
@@ -418,6 +419,7 @@ function UnitCosts({ checklists, onSaved }) {
 
 export default function Priorities({ facilities, checklists, answers, history, onPick, onWhatIf, onAssess, onChanged }) {
   const [tab, setTab] = useState('worklist');
+  useEffect(() => { logUsage(`priorities:${tab}`); }, [tab]);
   const [filters, setFilters] = useState({ district: 'all', type: 'all', floodOnly: false });
   const filtered = useMemo(() => (facilities ? {
     ...facilities,

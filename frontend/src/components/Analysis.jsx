@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, GeoJSON, CircleMarker, Tooltip, ZoomControl } from 'react-leaflet';
 import { Info, Map as MapIcon, Grid3x3, Flame, Download } from 'lucide-react';
 import { CLASS_STYLE, classify } from '../lib/api.js';
 import { BASEMAPS } from '../lib/tiles.js';
 import { FACILITY_TYPES, TYPE_KEYS, typeOf } from '../lib/facilityTypes.js';
 import { gapMatrix, giStar, hotspotClass, HOTSPOT_STYLE, latLon, fmtNum, downloadCsv } from '../lib/decision.js';
+import { logUsage } from '../lib/evaluation.js';
 import { PageHeader, Seg, ClassPill, Empty } from './ui.jsx';
 import GisTools from './GisTools.jsx';
 import Sensitivity from './Sensitivity.jsx';
@@ -228,6 +229,7 @@ function Hotspots({ facilities, onPick }) {
 
 export default function Analysis({ facilities, checklists, answers, districtAreas, history, onPick }) {
   const [tab, setTab] = useState('gis');
+  useEffect(() => { logUsage(`analysis:${tab}`); }, [tab]);
   return (
     <div className="scroll-thin h-full overflow-y-auto p-4 sm:p-6">
       <PageHeader title="Analysis" subtitle="GIS tools (measure, select, classify, overlay, buffer, Thiessen, nearest) and patterns across districts. Ask a question in plain words or use a tool." />

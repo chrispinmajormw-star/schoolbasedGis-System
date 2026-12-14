@@ -277,8 +277,8 @@ The checklist weights (section 5) and the road-distance coefficient in the RPS (
 
 1. **Internal consistency:** Cronbach's alpha on the 10 core items, for all facilities and per type with enough cases (`analysis/spi_analysis.py`).
 2. **Weight sensitivity:**
-   - Compare expert weights with equal weights, and run 1,000 random ±50% weight perturbations.
-   - Report Spearman rank correlation and the share of facilities that change class.
+   - Run the in-app test (section 10.8) at ±10%, ±20% and ±30%, and report top-*N* retention, Spearman rank correlation and the share of facilities that change class.
+   - In addition, compare expert weights with equal weights.
 3. **Inter-rater reliability:**
    - A second assessor independently re-assesses a random sample of about 10% of facilities, stratified by type.
    - Report agreement per indicator (Cohen's kappa) and for SPI (intraclass correlation).
@@ -286,7 +286,12 @@ The checklist weights (section 5) and the road-distance coefficient in the RPS (
    - Compare manager-submitted assessments with the independent re-assessments.
    - A systematic upward difference would indicate optimistic self-reporting and may justify periodic verification visits or photo evidence for key items.
 5. **Face validity:** review rankings and maps with DoDMA, district councils and sector officers.
-6. **Usability and participation:** track sign-ups, activation time, the share of facilities assessed and the share assessed within 180 days, by district and type. Optionally add a short usability questionnaire such as the System Usability Scale.
+6. **Usability and usefulness (built in: Admin → Evaluation).** Pilot users answer an in-app questionnaire, reached from "Give feedback" or a shared link (`#feedback`, no account needed):
+   - **System Usability Scale** (Brooke, 1996): 10 statements on a 1–5 scale, with "the system" replaced by "SafeCom". Score = 2.5 × [Σ(odd items − 1) + Σ(5 − even items)], range 0–100. Results are reported as mean, SD and median, and against the usual benchmark of 68 (average); ≥ 80.3 is excellent (grade A), 68–80.3 good, 51–68 below average and < 51 poor (Sauro and Lewis grading).
+   - **Decision usefulness:** six statements on a 1–5 scale (prioritising facilities, the budget planner, flood information, the district brief, trust in the information, intention to use in regular planning), reported as means and the share agreeing (4–5).
+   - Respondent group and district (optional), and two open questions (most useful; to improve), for thematic analysis.
+   - Answers are stored without names; the account role is kept so administrators' own tests can be excluded.
+7. **Use and participation (built in).** SafeCom records which page or tab is opened (at most once a minute per page) with the account role, never what is typed. The Evaluation page reports page views and distinct users by page and by week for a chosen period, alongside assessments, facilities assessed, facility updates, actions created and completed (including those from budget plans), flood records and new accounts. Also track activation time and the share of facilities assessed within 180 days, by district and type.
 
 ## 12. Limitations
 

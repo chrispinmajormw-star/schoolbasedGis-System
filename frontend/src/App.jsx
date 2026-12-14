@@ -18,6 +18,9 @@ import AdminFacilities from './components/admin/AdminFacilities.jsx';
 import AdminUsers from './components/admin/AdminUsers.jsx';
 import Settings from './components/Settings.jsx';
 import HelpCenter from './components/HelpCenter.jsx';
+import Feedback from './components/Feedback.jsx';
+import Evaluation from './components/admin/Evaluation.jsx';
+import { logUsage } from './lib/evaluation.js';
 import Priorities from './components/Priorities.jsx';
 import WhatIf from './components/WhatIf.jsx';
 import Scenario from './components/Scenario.jsx';
@@ -35,7 +38,9 @@ const REFRESH_MS = 30000;
 export default function App() {
   const { profile, isAdmin, recovering, ready, session } = useAuth();
   const { toast } = useFeedback();
-  const [view, setView] = useState('map');
+  // #feedback opens the questionnaire directly (link shared with pilot users)
+  const [openedFeedback] = useState(() => /^#feedback/.test(window.location.hash));
+  const [view, setView] = useState(openedFeedback ? 'feedback' : 'map');
   const [facilities, setFacilities] = useState(null);
   const [hazards, setHazards] = useState(null);
   const [checklists, setChecklists] = useState(null);
@@ -106,8 +111,8 @@ export default function App() {
     setEntryChecked(true);
     let guest = false;
     try { guest = sessionStorage.getItem('safecom.guest') === '1'; } catch { /* storage blocked */ }
-    if (!session && !guest && !/facility=/.test(window.location.hash)) setAuthOpen('signin');
-  }, [ready, entryChecked, session]);
+    if (!session && !guest && !openedFeedback && !/facility=/.test(window.location.hash)) setAuthOpen('signin');
+  }, [ready, entryChecked, session, openedFeedback]);
   const closeAuth = () => {
     try { sessionStorage.setItem('safecom.guest', '1'); } catch { /* storage blocked */ }
     setAuthOpen(null);
@@ -132,11 +137,14 @@ export default function App() {
   }, [profileActive]);
   useEffect(() => { loadActions(); }, [loadActions, refreshKey]);
 
-  // Shareable link: #facility=<id>
+  // Shareable links: #facility=<id>, #feedback
   useEffect(() => {
-    const hash = selected ? `#facility=${selected}` : '';
+    const hash = selected ? `#facility=${selected}` : view === 'feedback' ? '#feedback' : '';
     if (window.location.hash !== hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
-  }, [selected]);
+  }, [selected, view]);
+
+  // Which pages are used (for the evaluation; only the page name and account role are recorded)
+  useEffect(() => { if (ready) logUsage(view); }, [view, ready]);
 
   // Pages that need a role are not reachable after sign-out
   const isActiveManager = profile?.role === 'manager' && profile.status === 'active';
@@ -235,6 +243,8 @@ export default function App() {
           <AdminFacilities facilities={facilities} onAdd={() => setEditing('new')} onEdit={setEditing} onAssess={setAssessing} onShow={showOnMap} onChanged={load} />
         )}
         {view === 'admin-users' && isAdmin && <AdminUsers facilities={facilities} onChanged={load} />}
+        {view === 'feedback' && <Feedback facilities={facilities} />}
+        {view === 'admin-evaluation' && isAdmin && <Evaluation />}
       </main>
 
       {editing && (editing === 'new' || byId.get(editing)) && (
