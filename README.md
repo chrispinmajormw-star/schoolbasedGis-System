@@ -27,6 +27,7 @@ psql "$DATABASE_URL" -f database/seed.sql      # fictional sample data
 3. `migration_006_flood_history.sql`: flood records become flood history (event name, flooded facility).
 4. `migration_007_roads.sql`: road network layer for automatic distance to road.
 5. `migration_008_gis_layers.sql`: extra layers (rivers, settlements, land use, population) for the GIS tools.
+6. `migration_009_cost_sources.sql`: price source and price date for each unit cost.
 
 **Loading your own data:** sign in as an administrator → **Data import**, and work through the tabs:
 remove sample data → boundaries → flood zones → facilities → roads → other layers. Shapefiles (zipped with their .prj), GeoJSON

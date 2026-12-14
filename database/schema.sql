@@ -48,6 +48,8 @@ CREATE TABLE indicator_weights (
   sort_order    INT NOT NULL,
   cost_mwk      NUMERIC CHECK (cost_mwk >= 0),   -- indicative cost to close the gap (MWK); percent items: cost to reach 100%
   action        TEXT,                            -- recommended action
+  cost_source   TEXT,                            -- where the cost comes from (quote, price list ...)
+  cost_date     DATE,                            -- date of the price
   PRIMARY KEY (indicator, facility_type)
 );
 

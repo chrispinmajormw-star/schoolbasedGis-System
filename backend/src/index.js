@@ -150,12 +150,25 @@ function assertCanEdit(req, id) {
 }
 
 // Effective checklist per type: { school: [...], market: [...] }
+// Cost source and date per checklist item (migration 009). Older databases without these columns still work.
+let costSources = true; let costSourcesCheckedAt = 0;
 async function checklists() {
-  const { rows } = await pool.query(`
-    SELECT t.ftype AS facility_type, w.indicator, w.label, w.domain, w.kind, w.weight::float AS weight, w.sort_order,
-           w.cost_mwk::float AS cost_mwk, w.action
-      FROM unnest($1::text[]) AS t(ftype), LATERAL weights_for(t.ftype) w
-     WHERE w.weight > 0 ORDER BY t.ftype, w.sort_order, w.indicator`, [FACILITY_TYPES]);
+  if (!costSources && Date.now() - costSourcesCheckedAt > 60000) costSources = true; // look again after the migration
+  const base = `SELECT t.ftype AS facility_type, w.indicator, w.label, w.domain, w.kind, w.weight::float AS weight, w.sort_order,
+           w.cost_mwk::float AS cost_mwk, w.action%s
+      FROM unnest($1::text[]) AS t(ftype), LATERAL weights_for(t.ftype) w%s
+     WHERE w.weight > 0 ORDER BY t.ftype, w.sort_order, w.indicator`;
+  const withSources = base.replace('%s', ', src.cost_source, src.cost_date').replace('%s', `
+      LEFT JOIN LATERAL (SELECT x.cost_source, to_char(x.cost_date, 'YYYY-MM-DD') AS cost_date FROM indicator_weights x
+                          WHERE x.indicator = w.indicator ORDER BY (x.facility_type = t.ftype) DESC LIMIT 1) src ON TRUE`);
+  let rows;
+  try {
+    ({ rows } = await pool.query(costSources ? withSources : base.replace('%s', '').replace('%s', ''), [FACILITY_TYPES]));
+  } catch (e) {
+    if (e.code !== '42703' || !costSources) throw e; // 42703 = column missing: migration 009 not run yet
+    costSources = false; costSourcesCheckedAt = Date.now();
+    ({ rows } = await pool.query(base.replace('%s', '').replace('%s', ''), [FACILITY_TYPES]));
+  }
   const out = Object.fromEntries(FACILITY_TYPES.map((t) => [t, []]));
   rows.forEach(({ facility_type: t, ...w }) => out[t].push(w));
   return out;
@@ -898,12 +911,21 @@ app.post('/api/import/distances', ...adminOnly, handle(async (_req, res) => {
 // Edit indicative costs / recommended actions of checklist items (applies to every facility type).
 app.patch('/api/indicator-costs', ...adminOnly, handle(async (req, res) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : fail(400, 'Nothing to update');
+  const wantsSource = items.some((it) => it.cost_source !== undefined || it.cost_date !== undefined);
+  if (wantsSource && !costSources) {
+    // The columns may have been added since the server started
+    const { rows } = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'indicator_weights' AND column_name = 'cost_source'`);
+    if (!rows.length) fail(400, 'Run database/migration_009_cost_sources.sql in Supabase first to record cost sources.');
+    costSources = true;
+  }
   for (const it of items) {
-    const cost = money(it.cost_mwk);
-    const action = text(it.action, 'Recommended action', 300);
-    await pool.query(
-      `UPDATE indicator_weights SET cost_mwk = COALESCE($2, cost_mwk), action = COALESCE($3, action) WHERE indicator = $1`,
-      [String(it.indicator || ''), cost ?? null, action ?? null]);
+    const sets = []; const vals = [String(it.indicator || '')];
+    const set = (col, v) => { if (v !== undefined) { vals.push(v); sets.push(`${col} = $${vals.length}`); } };
+    set('cost_mwk', money(it.cost_mwk) ?? undefined);
+    set('action', text(it.action, 'Recommended action', 300) ?? undefined); // an empty action keeps the old one
+    if (it.cost_source !== undefined) set('cost_source', String(it.cost_source ?? '').trim().slice(0, 200) || null);
+    set('cost_date', dateOrNull(it.cost_date, 'Price date'));
+    if (sets.length) await pool.query(`UPDATE indicator_weights SET ${sets.join(', ')} WHERE indicator = $1`, vals);
   }
   res.json({ ok: true });
 }));

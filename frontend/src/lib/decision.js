@@ -27,6 +27,7 @@ export function gapsFor(checklist, answers) {
       const missing = 1 - have;
       return {
         indicator: w.indicator, label: w.label, domain: w.domain, kind: w.kind, action: w.action || w.label,
+        cost_source: w.cost_source || null, cost_date: w.cost_date || null,
         current: answers[w.indicator], missing,
         gain: Math.round((1000 * w.weight * missing) / total) / 10,
         cost: w.cost_mwk === null || w.cost_mwk === undefined ? null : Math.round(w.cost_mwk * missing),
@@ -63,6 +64,25 @@ export function simulate(p, checklist, answers, fixes, maxPeople) {
   return { spi, cls: classify(spi), rps: rpsFor(p, spi, maxPeople), cost: Math.round(cost) };
 }
 
+// ---------- unit cost sources ----------
+export const COST_MAX_AGE_YEARS = 2; // prices older than this should be checked again
+
+/** 'none' (no source recorded), 'old' (price older than COST_MAX_AGE_YEARS) or 'ok'. */
+export function costStatus(item) {
+  if (!item?.cost_source) return 'none';
+  if (!item.cost_date) return 'ok';
+  const ageYears = (Date.now() - new Date(`${item.cost_date}T00:00:00`).getTime()) / (365.25 * 864e5);
+  return ageYears > COST_MAX_AGE_YEARS ? 'old' : 'ok';
+}
+
+/** How many distinct checklist items have a recorded source / an old price. items: anything with indicator + cost fields. */
+export function costSourceSummary(items) {
+  const m = new Map();
+  (items || []).forEach((it) => { if (!m.has(it.indicator)) m.set(it.indicator, costStatus(it)); });
+  const v = [...m.values()];
+  return { total: v.length, sourced: v.filter((x) => x !== 'none').length, old: v.filter((x) => x === 'old').length, none: v.filter((x) => x === 'none').length };
+}
+
 // ---------- priority worklist ----------
 export const EXPOSURE = [0.25, 0.5, 0.75, 1]; // weight by flood level 0..3
 
@@ -80,12 +100,12 @@ export function worklist(features, checklists, answersById) {
   }).sort((a, b) => b.urgency - a.urgency);
 }
 
+// ---------- budget planning ----------
 /**
- * Budget planner: choose the actions that give the most preparedness benefit per kwacha.
+ * Every costed gap at the assessed facilities that match the filters, with its preparedness benefit.
  * benefit = SPI gain x flood exposure x people served (relative within the facility type).
- * Greedy by benefit / cost until the budget runs out (a standard knapsack heuristic).
  */
-export function planBudget(features, checklists, answersById, budget, { district = 'all', type = 'all', floodOnly = false } = {}) {
+function budgetPool(features, checklists, answersById, { district = 'all', type = 'all', floodOnly = false } = {}) {
   const maxP = maxPeopleByType(features);
   const pool = [];
   (features || []).forEach(({ properties: p }) => {
@@ -100,15 +120,21 @@ export function planBudget(features, checklists, answersById, budget, { district
       pool.push({ ...g, facility: p, benefit, ratio: benefit / g.cost });
     });
   });
-  pool.sort((a, b) => b.ratio - a.ratio);
+  return { pool, maxP };
+}
 
+// Take items in the given order, skipping any that no longer fit in the budget
+function fill(items, budget) {
   const chosen = []; let spent = 0;
-  for (const item of pool) {
+  for (const item of items) {
     if (spent + item.cost > budget) continue;
     chosen.push(item); spent += item.cost;
   }
+  return chosen;
+}
 
-  // Effect per facility
+/** The effect of a set of funded actions: per facility, and in total. */
+function planResult(chosen, maxP) {
   const byFacility = new Map();
   chosen.forEach((c) => {
     const e = byFacility.get(c.facility.id) || { p: c.facility, gain: 0, cost: 0, items: [] };
@@ -117,16 +143,80 @@ export function planBudget(features, checklists, answersById, budget, { district
   });
   const facilities = [...byFacility.values()].map((e) => {
     const after = Math.min(100, Math.round((e.p.spi + e.gain) * 10) / 10);
-    return { ...e, before: e.p.spi, after, clsBefore: classify(e.p.spi), clsAfter: classify(after) };
+    const max = maxP[e.p.facility_type];
+    const riskBefore = rpsFor(e.p, e.p.spi, max) || 0;
+    const riskAfter = rpsFor(e.p, after, max) || 0;
+    return { ...e, before: e.p.spi, after, clsBefore: classify(e.p.spi), clsAfter: classify(after), riskReduced: Math.max(0, riskBefore - riskAfter) };
   }).sort((a, b) => b.gain - a.gain);
-
+  const spent = chosen.reduce((s, c) => s + c.cost, 0);
+  const outOfLow = facilities.filter((f) => f.clsBefore === 'low' && f.clsAfter !== 'low');
+  // "People at risk" (as in district statistics): served by a Low-class facility in a medium or high flood zone
+  const atRiskRemoved = outOfLow.filter((f) => f.p.flood_level >= 2).reduce((s, f) => s + f.p.people_served, 0);
+  const spentInFloodZones = chosen.filter((c) => c.facility.flood_level >= 2).reduce((s, c) => s + c.cost, 0);
   return {
-    chosen, spent, candidates: pool.length,
-    facilities,
+    chosen, spent, facilities,
     people: facilities.reduce((s, f) => s + f.p.people_served, 0),
-    leavingLow: facilities.filter((f) => f.clsBefore === 'low' && f.clsAfter !== 'low').length,
+    leavingLow: outOfLow.length,
     meanGain: facilities.length ? facilities.reduce((s, f) => s + (f.after - f.before), 0) / facilities.length : 0,
+    riskReduced: Math.round(10 * facilities.reduce((s, f) => s + f.riskReduced, 0)) / 10,
+    atRiskRemoved,
+    floodShare: spent ? spentInFloodZones / spent : 0,
+    costPerPerson: atRiskRemoved ? spent / atRiskRemoved : null,
   };
+}
+
+/**
+ * Ways to share out the same budget. "safecom" is the recommended, risk-based plan; the others are common
+ * practice, used to show what the risk-based method adds.
+ */
+export const STRATEGIES = {
+  safecom: { label: 'SafeCom risk-based', short: 'Risk-based', help: 'Actions with the most preparedness per kwacha anywhere: SPI gain × flood exposure × people served, divided by cost.' },
+  worst: { label: 'Worst prepared first', short: 'Worst first', help: 'Facilities with the lowest SPI are funded first, one facility at a time.' },
+  largest: { label: 'Largest facilities first', short: 'Largest first', help: 'Facilities serving the most people are funded first, one facility at a time.' },
+  even: { label: 'Spread evenly', short: 'Spread evenly', help: 'Every facility gets a turn: each funds one gap per round until the money runs out.' },
+};
+
+/**
+ * The funded actions under a strategy. To keep the comparison fair, every strategy funds a facility's gaps in the
+ * same order (best value per kwacha first); only the order in which facilities and actions are funded differs.
+ */
+function order(pool, strategy, budget) {
+  const groups = new Map();
+  pool.forEach((g) => { const l = groups.get(g.facility.id) || []; l.push(g); groups.set(g.facility.id, l); });
+  groups.forEach((l) => l.sort((a, b) => b.ratio - a.ratio));
+  const facilities = [...groups.values()];
+  const byFacility = (cmp) => fill(facilities.sort((a, b) => cmp(a[0].facility, b[0].facility) || a[0].facility.id - b[0].facility.id).flat(), budget);
+  if (strategy === 'worst') return byFacility((a, b) => a.spi - b.spi);
+  if (strategy === 'largest') return byFacility((a, b) => b.people_served - a.people_served);
+  if (strategy === 'even') {
+    // Round robin: in each round every facility funds its next gap that still fits
+    facilities.sort((a, b) => a[0].facility.id - b[0].facility.id);
+    const chosen = []; const next = facilities.map(() => 0); let spent = 0; let added = true;
+    while (added) {
+      added = false;
+      facilities.forEach((l, i) => {
+        while (next[i] < l.length && spent + l[next[i]].cost > budget) next[i] += 1; // skip what no longer fits
+        if (next[i] < l.length) { chosen.push(l[next[i]]); spent += l[next[i]].cost; next[i] += 1; added = true; }
+      });
+    }
+    return chosen;
+  }
+  return fill([...pool].sort((a, b) => b.ratio - a.ratio), budget);
+}
+
+/**
+ * Budget planner: choose the actions that give the most preparedness benefit per kwacha
+ * (greedy by benefit / cost until the budget runs out, a standard knapsack heuristic), or follow another strategy.
+ */
+export function planBudget(features, checklists, answersById, budget, filters = {}, strategy = 'safecom') {
+  const { pool, maxP } = budgetPool(features, checklists, answersById, filters);
+  return { ...planResult(order(pool, strategy, budget), maxP), candidates: pool.length, strategy };
+}
+
+/** The same budget under every strategy, for comparison. */
+export function compareStrategies(features, checklists, answersById, budget, filters = {}) {
+  const { pool, maxP } = budgetPool(features, checklists, answersById, filters);
+  return Object.keys(STRATEGIES).map((key) => ({ key, ...STRATEGIES[key], ...planResult(order(pool, key, budget), maxP) }));
 }
 
 // ---------- gap heatmap ----------

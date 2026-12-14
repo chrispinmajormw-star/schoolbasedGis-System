@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Target, Wallet, Coins, MapPin, FlaskConical, ClipboardCheck, Download, ListPlus, Save, Info, ChevronDown, Users, TrendingUp, ShieldCheck,
+  Target, Wallet, Coins, MapPin, FlaskConical, ClipboardCheck, Download, ListPlus, Save, Info, ChevronDown, Users, TrendingUp, ShieldCheck, Scale, TriangleAlert, BadgeCheck,
 } from 'lucide-react';
 import { api, CLASS_STYLE } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { useFeedback } from '../lib/feedback.jsx';
 import { FACILITY_TYPES, TYPE_KEYS, typeOf } from '../lib/facilityTypes.js';
-import { worklist, planBudget, fmtMwk, fmtNum, downloadCsv } from '../lib/decision.js';
+import { worklist, planBudget, compareStrategies, STRATEGIES, costStatus, costSourceSummary, COST_MAX_AGE_YEARS, fmtMwk, fmtNum, downloadCsv } from '../lib/decision.js';
 import { ClassPill, FloodPill, PageHeader, Seg, Stat, Empty, Field } from './ui.jsx';
 
 export function Filters({ facilities, value, onChange, flood = true }) {
@@ -125,17 +125,103 @@ function Worklist({ rows, history, onPick, onWhatIf, onAssess }) {
 
 const PRESETS = [1e6, 5e6, 20e6, 50e6];
 
-function BudgetPlanner({ facilities, checklists, answers, filters, onPick, onChanged }) {
+// Columns of the strategy comparison: which way is better, and how to show it
+const COMPARE_COLS = [
+  { key: 'facilitiesN', label: 'Facilities improved', get: (r) => r.facilities.length, fmt: fmtNum, best: 'high' },
+  { key: 'leavingLow', label: 'Leave the Low class', get: (r) => r.leavingLow, fmt: fmtNum, best: 'high' },
+  { key: 'atRiskRemoved', label: 'People no longer at risk', get: (r) => r.atRiskRemoved, fmt: fmtNum, best: 'high', hint: 'People served by facilities in medium or high flood zones that move out of the Low class' },
+  { key: 'riskReduced', label: 'Risk reduced (RPS points)', get: (r) => r.riskReduced, fmt: (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 }), best: 'high', hint: 'Total fall in Risk Priority Scores of the funded facilities' },
+  { key: 'floodShare', label: 'Spent in flood zones', get: (r) => r.floodShare, fmt: (v) => `${Math.round(100 * v)}%`, best: 'high', hint: 'Share of the money spent at facilities in medium or high flood zones' },
+  { key: 'costPerPerson', label: 'Cost per person no longer at risk', get: (r) => r.costPerPerson, fmt: (v) => (v === null ? '—' : fmtMwk(v)), best: 'low' },
+];
+
+function StrategyComparison({ rows, budget, value, onChange }) {
+  const bestOf = (c) => {
+    const vals = rows.map(c.get).filter((v) => v !== null && Number.isFinite(v));
+    if (!vals.length) return null;
+    const b = c.best === 'high' ? Math.max(...vals) : Math.min(...vals);
+    return c.best === 'high' && b <= 0 ? null : b;
+  };
+  const best = Object.fromEntries(COMPARE_COLS.map((c) => [c.key, bestOf(c)]));
+  const sc = rows.find((r) => r.key === 'safecom');
+  const others = rows.filter((r) => r.key !== 'safecom');
+  const runnerUp = [...others].sort((a, b) => b.atRiskRemoved - a.atRiskRemoved || b.riskReduced - a.riskReduced)[0];
+  const times = (a, b) => (b > 0 ? `${(a / b).toFixed(1)}×` : null);
+
+  let summary = null; let ahead = true;
+  if (sc && runnerUp && (sc.atRiskRemoved > 0 || sc.riskReduced > 0)) {
+    const t = times(sc.atRiskRemoved, runnerUp.atRiskRemoved);
+    ahead = sc.atRiskRemoved >= runnerUp.atRiskRemoved;
+    summary = ahead
+      ? `With ${fmtMwk(budget)}, the risk-based plan takes ${fmtNum(sc.atRiskRemoved)} people out of risk${t ? `, ${t} as many as the next best strategy (${runnerUp.short.toLowerCase()}, ${fmtNum(runnerUp.atRiskRemoved)})` : runnerUp.atRiskRemoved === 0 ? ', while no other strategy takes anyone out of risk' : ''}, and reduces risk by ${sc.riskReduced.toLocaleString(undefined, { maximumFractionDigits: 1 })} RPS points.`
+      : `With ${fmtMwk(budget)}, ${runnerUp.label.toLowerCase()} takes more people out of risk (${fmtNum(runnerUp.atRiskRemoved)}) than the risk-based plan (${fmtNum(sc.atRiskRemoved)}). Check the unit costs and the facility data before relying on either.`;
+  }
+
+  const exportCsv = () => downloadCsv('safecom_strategy_comparison.csv', rows.map((r) => ({
+    strategy: r.label, budget_mwk: budget, spent_mwk: Math.round(r.spent), actions: r.chosen.length,
+    ...Object.fromEntries(COMPARE_COLS.map((c) => {
+      const v = c.get(r);
+      return [c.label.toLowerCase().replace(/[^a-z]+/g, '_').replace(/_$/, ''), v === null ? '' : c.key === 'floodShare' ? Math.round(100 * v) : Math.round(v * 10) / 10];
+    })),
+  })));
+
+  return (
+    <section className="card p-5">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-semibold"><Scale size={16} className="text-gray-500" />Compare allocation strategies</h2>
+        <button type="button" className="no-print btn-ghost px-2.5 py-1.5 text-xs" onClick={exportCsv}><Download size={14} />CSV</button>
+      </div>
+      <p className="mb-3 text-[11px] text-gray-500">The same budget shared out four ways. Click a strategy to see its plan below. Best value in each column is highlighted.</p>
+      {summary && <p className={`mb-3 rounded-xl p-3 text-xs ${ahead ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`}>{summary}</p>}
+      <div className="scroll-thin overflow-x-auto">
+        <table className="w-full min-w-[760px] text-left text-[13px]">
+          <thead className="text-[11px] uppercase tracking-wide text-gray-400">
+            <tr>
+              <th className="py-2 pr-3 font-medium">Strategy</th>
+              <th className="py-2 pr-3 text-right font-medium">Spent</th>
+              {COMPARE_COLS.map((c) => <th key={c.key} className="py-2 pr-3 text-right font-medium" title={c.hint}>{c.label}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {rows.map((r) => (
+              <tr key={r.key} onClick={() => onChange(r.key)} className={`cursor-pointer ${value === r.key ? 'bg-accent-soft' : 'hover:bg-gray-50'}`}>
+                <td className="py-2.5 pr-3">
+                  <div className="font-semibold">{r.label}{r.key === 'safecom' && <span className="ml-1.5 rounded bg-ink px-1.5 py-0.5 text-[10px] font-medium text-white">Recommended</span>}</div>
+                  <div className="text-[11px] text-gray-400">{r.help}</div>
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-3 text-right">{fmtMwk(r.spent)}</td>
+                {COMPARE_COLS.map((c) => {
+                  const v = c.get(r);
+                  const top = best[c.key] !== null && v === best[c.key];
+                  return <td key={c.key} className={`whitespace-nowrap py-2.5 pr-3 text-right ${top ? 'font-bold text-green-700' : ''}`}>{c.fmt(v)}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-[11px] text-gray-400">All four use the same unit costs and SPI gains; only the order of funding differs. Unspent money is budget left over when no remaining action fits.</p>
+    </section>
+  );
+}
+
+
+function BudgetPlanner({ facilities, checklists, answers, filters, onPick, onChanged, onCosts }) {
   const { isAdmin } = useAuth();
   const { toast } = useFeedback();
   const [budget, setBudget] = useState(5e6);
   const [owner, setOwner] = useState('District Council');
   const [saving, setSaving] = useState(false);
-  const plan = useMemo(() => planBudget(facilities?.features, checklists, answers, budget, filters), [facilities, checklists, answers, budget, filters]);
+  const [strategy, setStrategy] = useState('safecom');
+  const plan = useMemo(() => planBudget(facilities?.features, checklists, answers, budget, filters, strategy), [facilities, checklists, answers, budget, filters, strategy]);
+  const comparison = useMemo(() => compareStrategies(facilities?.features, checklists, answers, budget, filters), [facilities, checklists, answers, budget, filters]);
+  const S = STRATEGIES[strategy];
+  const sources = useMemo(() => costSourceSummary(plan.chosen), [plan]);
 
-  const exportPlan = () => downloadCsv('safecom_budget_plan.csv', plan.chosen.map((c, i) => ({
-    rank: i + 1, facility: c.facility.name, type: typeOf(c.facility.facility_type).label, district: c.facility.district,
-    item: c.label, action: c.action, spi_gain_points: c.gain, cost_mwk: c.cost, flood_level: c.facility.flood_level,
+  const exportPlan = () => downloadCsv(`safecom_budget_plan${strategy === 'safecom' ? '' : `_${strategy}`}.csv`, plan.chosen.map((c, i) => ({
+    rank: i + 1, strategy: S.label, facility: c.facility.name, type: typeOf(c.facility.facility_type).label, district: c.facility.district,
+    item: c.label, action: c.action, spi_gain_points: c.gain, cost_mwk: c.cost, cost_source: c.cost_source || 'not recorded (indicative)',
+    price_date: c.cost_date || '', flood_level: c.facility.flood_level,
   })));
 
   async function toTracker() {
@@ -165,7 +251,20 @@ function BudgetPlanner({ facilities, checklists, answers, filters, onPick, onCha
           </div>
         </div>
         <p className="mt-3 flex items-start gap-2 text-[11px] text-gray-500"><Info size={13} className="mt-px shrink-0" />
-          Actions are chosen for the most preparedness per kwacha: SPI points gained × flood exposure × people served, divided by cost. Only assessed facilities with costed gaps are considered ({plan.candidates} possible actions).</p>
+          {strategy === 'safecom'
+            ? 'Actions are chosen for the most preparedness per kwacha: SPI points gained × flood exposure × people served, divided by cost.'
+            : `Showing "${S.label}" for comparison: ${S.help}`} Only assessed facilities with costed gaps are considered ({plan.candidates} possible actions).</p>
+        {sources.total > 0 && (
+          <p className={`mt-2 flex items-start gap-2 text-[11px] ${sources.none || sources.old ? 'text-amber-800' : 'text-green-700'}`}>
+            {sources.none || sources.old ? <TriangleAlert size={13} className="mt-px shrink-0" /> : <BadgeCheck size={13} className="mt-px shrink-0" />}
+            <span>
+              {sources.none || sources.old
+                ? `Costs: ${sources.sourced} of the ${sources.total} items in this plan have a recorded price source${sources.old ? `, ${sources.old} of them older than ${COST_MAX_AGE_YEARS} years` : ''}. The others are indicative, so treat the totals as estimates. `
+                : `Costs: all ${sources.total} items in this plan have a recorded price source. `}
+              {onCosts && <button type="button" className="no-print underline" onClick={onCosts}>See unit costs</button>}
+            </span>
+          </p>
+        )}
       </section>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -175,9 +274,16 @@ function BudgetPlanner({ facilities, checklists, answers, filters, onPick, onCha
         <Stat icon={TrendingUp} label="Mean SPI gain" value={`+${plan.meanGain.toFixed(1)}`} sub="points per improved facility" />
       </div>
 
+      {comparison.some((r) => r.chosen.length) && <StrategyComparison rows={comparison} budget={budget} value={strategy} onChange={setStrategy} />}
+
       <section className="card p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">Recommended plan</h2>
+          <div>
+            <h2 className="font-semibold">{strategy === 'safecom' ? 'Recommended plan' : `Plan: ${S.label}`}</h2>
+            {strategy !== 'safecom' && (
+              <p className="text-[11px] text-amber-700">Shown for comparison. <button type="button" className="underline" onClick={() => setStrategy('safecom')}>Back to the recommended plan</button></p>
+            )}
+          </div>
           <div className="no-print flex flex-wrap items-center gap-2">
             <button type="button" className="btn-ghost px-2.5 py-1.5 text-xs" disabled={!plan.chosen.length} onClick={exportPlan}><Download size={14} />CSV</button>
             {isAdmin && (
@@ -250,24 +356,30 @@ function UnitCosts({ checklists, onSaved }) {
   }
 
   const n = Object.keys(checklists || {}).length;
+  const merged = (w) => ({ ...w, ...edits[w.indicator] });
+  const summary = costSourceSummary(items.map(merged));
   return (
     <section className="card p-5">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="font-semibold">Unit costs and recommended actions</h2>
-          <p className="text-xs text-gray-400">Indicative cost for one facility to close each gap. For percentage items, the cost of reaching 100%. Used by What-if and the budget planner.</p>
+          <p className="text-xs text-gray-400">Indicative cost for one facility to close each gap. For percentage items, the cost of reaching 100%. Used by What-if and the budget planner. Record where each price comes from (a quote, a price list or a procurement record) and its date.</p>
+          <p className={`mt-1.5 text-xs font-medium ${summary.none || summary.old ? 'text-amber-800' : 'text-green-700'}`}>
+            {summary.sourced} of {summary.total} costs have a recorded source{summary.old ? ` · ${summary.old} older than ${COST_MAX_AGE_YEARS} years` : ''}{summary.none ? ` · ${summary.none} still indicative` : ''}
+          </p>
         </div>
         {isAdmin && <button type="button" className="btn-dark" disabled={!dirty || saving} onClick={save}><Save size={15} />{saving ? 'Saving…' : `Save${dirty ? ` (${dirty})` : ''}`}</button>}
       </div>
       <div className="scroll-thin overflow-x-auto">
-        <table className="w-full min-w-[640px] text-left text-[13px]">
+        <table className="w-full min-w-[1040px] text-left text-[13px]">
           <thead className="text-[11px] uppercase tracking-wide text-gray-400">
-            <tr><th className="py-2 pr-3 font-medium">Checklist item</th><th className="py-2 pr-3 font-medium">Applies to</th><th className="w-40 py-2 pr-3 font-medium">Cost (MWK)</th><th className="py-2 font-medium">Recommended action</th></tr>
+            <tr><th className="py-2 pr-3 font-medium">Checklist item</th><th className="py-2 pr-3 font-medium">Applies to</th><th className="w-36 py-2 pr-3 font-medium">Cost (MWK)</th><th className="w-52 py-2 pr-3 font-medium">Price source</th><th className="w-40 py-2 pr-3 font-medium">Price date</th><th className="py-2 font-medium">Recommended action</th></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {items.map((w) => {
               const e = edits[w.indicator] || {};
               const set = (k) => (ev) => setEdits((x) => ({ ...x, [w.indicator]: { ...x[w.indicator], [k]: ev.target.value } }));
+              const status = costStatus(merged(w));
               return (
                 <tr key={w.indicator} className="align-top">
                   <td className="py-2.5 pr-3 font-medium">{w.label}<div className="text-[11px] font-normal text-gray-400">{w.domain}</div></td>
@@ -276,6 +388,18 @@ function UnitCosts({ checklists, onSaved }) {
                     {isAdmin
                       ? <input type="number" min="0" step="5000" className="input py-1.5" value={e.cost_mwk ?? w.cost_mwk ?? ''} onChange={set('cost_mwk')} />
                       : <span className="font-semibold">{fmtMwk(w.cost_mwk)}</span>}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {isAdmin
+                      ? <input className={`input py-1.5 ${status === 'none' ? 'border-amber-300' : ''}`} value={e.cost_source ?? w.cost_source ?? ''} onChange={set('cost_source')} placeholder="e.g. Zomba DEO quote" maxLength={200} />
+                      : <span className="text-gray-600">{w.cost_source || '—'}</span>}
+                    {status === 'none' && <span className="mt-1 block text-[10px] font-medium text-amber-700">No source: indicative only</span>}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {isAdmin
+                      ? <input type="date" className={`input py-1.5 ${status === 'old' ? 'border-amber-300' : ''}`} value={e.cost_date ?? w.cost_date ?? ''} onChange={set('cost_date')} />
+                      : <span className="text-gray-600">{w.cost_date || '—'}</span>}
+                    {status === 'old' && <span className="mt-1 block text-[10px] font-medium text-amber-700">Over {COST_MAX_AGE_YEARS} years old: check price</span>}
                   </td>
                   <td className="py-2">
                     {isAdmin
@@ -312,9 +436,9 @@ export default function Priorities({ facilities, checklists, answers, history, o
       {!facilities || !answers || !checklists
         ? <div className="h-64 animate-pulse rounded-2xl bg-gray-100" />
         : tab === 'worklist' ? <Worklist rows={rows} history={history} onPick={onPick} onWhatIf={onWhatIf} onAssess={onAssess} />
-          : tab === 'budget' ? <BudgetPlanner facilities={facilities} checklists={checklists} answers={answers} filters={filters} onPick={onPick} onChanged={onChanged} />
+          : tab === 'budget' ? <BudgetPlanner facilities={facilities} checklists={checklists} answers={answers} filters={filters} onPick={onPick} onChanged={onChanged} onCosts={() => setTab('costs')} />
             : <UnitCosts checklists={checklists} onSaved={onChanged} />}
-      {tab === 'costs' && <p className="mt-3 flex items-center gap-1.5 text-[11px] text-gray-400"><Coins size={12} />Replace these with district procurement prices when available.</p>}
+      {tab === 'costs' && <p className="mt-3 flex items-center gap-1.5 text-[11px] text-gray-400"><Coins size={12} />Replace these with district procurement prices when available, and record the source and date of each.</p>}
     </div>
   );
 }

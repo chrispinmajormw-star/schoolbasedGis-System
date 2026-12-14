@@ -189,7 +189,28 @@ Ef = people served / maximum people served for the facility type   (as in the RP
 
 Gaps are sorted by **benefit per kwacha** (benefitᵢf / costᵢf) and selected greedily until the budget *B* is exhausted. This is the standard ratio heuristic for the 0/1 knapsack problem: it is transparent and near-optimal when individual costs are small relative to *B*. Outputs are the selected actions, facilities improved, people served by them, mean SPI change and the number of facilities leaving the Low class.
 
+**Comparison of allocation strategies.** To show what risk-based allocation adds, the same budget *B* is also allocated by three common alternatives, and all four are reported side by side (Priorities → Budget planner):
+
+| Strategy | Rule |
+|---|---|
+| SafeCom risk-based | Gaps across all facilities in order of benefit per kwacha (above) |
+| Worst prepared first | Facilities in order of lowest SPI, one facility at a time |
+| Largest facilities first | Facilities in order of most people served, one facility at a time |
+| Spread evenly | Round robin: in each round every facility funds its next gap, until no further gap fits |
+
+For a fair comparison every strategy uses the same gaps, unit costs and SPI gains, and funds the gaps *within* a facility in the same order (best value per kwacha first); a gap that no longer fits in the remaining budget is skipped. Only the order in which facilities and gaps are funded differs. Each plan is evaluated with the same indicators:
+
+- facilities improved, and facilities moving out of the Low class (SPI < 60);
+- **people no longer at risk:** people served by facilities in medium or high flood zones (*h* ≥ 2) that move out of the Low class (the "people at risk" measure used in the district statistics);
+- **risk reduced:** Σ (RPS before − RPS after) over the funded facilities;
+- share of the budget spent at facilities in medium or high flood zones;
+- **cost per person no longer at risk** = money spent / people no longer at risk.
+
+Results depend on the unit costs and on the assessment data, so the comparison should be repeated with district prices and reported for several budget levels (for example MK 1M, 5M and 20M).
+
 **Unit costs** (MWK) are indicative planning figures stored in `indicator_weights.cost_mwk` and editable by administrators. They should be replaced with district procurement prices, and the allocation re-run as a sensitivity check (for example ±30% on all costs).
+
+**Cost sources.** Each unit cost records where the price comes from (`cost_source`, for example a district quote, an NGO price list or a procurement record) and the date of the price (`cost_date`). A cost with no source is treated as indicative; a price older than two years is flagged for checking. The budget planner reports how many of the items in a plan have a recorded source, and the exported plan lists the source and date of every cost, so each budget figure in a report can be traced to a price.
 
 ### 10.4 Flood scenario analysis
 
